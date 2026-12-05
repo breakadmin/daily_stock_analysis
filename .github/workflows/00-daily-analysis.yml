@@ -8,6 +8,10 @@ on:
   # 手动触发
   workflow_dispatch:
     inputs:
+      stock_code:
+        description: '单只股票代码（填写后仅分析该股票）'
+        required: false
+        type: string
       mode:
         description: '运行模式'
         required: true
@@ -23,9 +27,9 @@ on:
         default: false
         type: boolean
 
-# 并发控制：同一时间只运行一个分析任务
+# 定时和批量分析与按需单股分析分别排队
 concurrency:
-  group: stock-analysis
+  group: ${{ inputs.stock_code != '' && 'on-demand-stock-analysis' || 'stock-analysis' }}
   cancel-in-progress: false
 
 jobs:
@@ -382,6 +386,7 @@ jobs:
           # 自选股配置
           # ==========================================
           # 避免直接写入 STOCK_LIST，保留同名 Environment variables 的 runner 环境值。
+          REQUESTED_STOCK_CODE: ${{ inputs.stock_code }}
           STOCK_LIST_CONFIG: ${{ vars.STOCK_LIST || secrets.STOCK_LIST }}
           MARKET_REVIEW_REGION: ${{ vars.MARKET_REVIEW_REGION || secrets.MARKET_REVIEW_REGION || 'cn' }}
           MARKET_REVIEW_COLOR_SCHEME: ${{ vars.MARKET_REVIEW_COLOR_SCHEME || secrets.MARKET_REVIEW_COLOR_SCHEME || 'green_up' }}
@@ -410,6 +415,16 @@ jobs:
           REALTIME_SOURCE_PRIORITY: ${{ vars.REALTIME_SOURCE_PRIORITY || 'tencent,akshare_sina,efinance,akshare_em' }}
           
         run: |
+          if [ -n "$REQUESTED_STOCK_CODE" ]; then
+            if [[ ! "$REQUESTED_STOCK_CODE" =~ ^[A-Za-z0-9][A-Za-z0-9.-]{0,23}$ ]]; then
+              echo "::error::stock_code 必须是一个有效的股票代码"
+              exit 1
+            fi
+            export REPORT_TYPE=full
+            python main.py --stocks "$REQUESTED_STOCK_CODE" --no-market-review --no-notify --force-run
+            exit
+          fi
+
           # 解析自选股配置：
           # 1. Repository/Environment secrets 或 Repository variables（STOCK_LIST_CONFIG）
           # 2. 同名 Environment variables 注入的 runner 环境变量（STOCK_LIST）
@@ -519,7 +534,7 @@ jobs:
       
       - name: 上传分析报告
         uses: actions/upload-artifact@v6
-        if: always()
+        if: always() && inputs.stock_code == ''
         with:
           name: analysis-reports-${{ github.run_number }}
           path: |
@@ -527,6 +542,15 @@ jobs:
             logs/
           retention-days: 30
       
+      - name: 上传单股报告
+        uses: actions/upload-artifact@v6
+        if: success() && inputs.stock_code != ''
+        with:
+          name: fustock-report
+          path: reports/report_*.md
+          if-no-files-found: error
+          retention-days: 30
+
       - name: 显示运行结果
         if: always()
         run: |

@@ -693,6 +693,10 @@ Common time reference:
 | 18:00 | `'0 10 * * 1-5'` |
 | 21:00 | `'0 13 * * 1-5'` |
 
+### Analyze a single stock on demand
+
+To analyze a single stock from FuStock or the GitHub API, set the `stock_code` workflow input to a symbol such as `600519` or `HK00700`. The run analyzes that symbol even on non-trading days and uploads a full report as `fustock-report`. External notifications are disabled for this run. Leave the input empty to use the existing mode and `STOCK_LIST` settings.
+
 ### Local Scheduled Tasks
 
 ```bash

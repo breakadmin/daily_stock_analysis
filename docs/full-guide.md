@@ -776,6 +776,8 @@ schedule:
 3. 若当天是非交易日且希望仍执行，将 `force_run` 设为 `true`
 4. 点击 `Run workflow`
 
+从 FuStock 或 GitHub API 分析单只股票时，填写 `stock_code`，例如 `600519` 或 `HK00700`。此时仅分析所选股票，跳过交易日检查，生成完整报告并上传为 `fustock-report`，不发送外部通知。留空时沿用原有运行模式和 `STOCK_LIST` 配置。
+
 ### 本地定时任务
 
 内建的定时任务调度器支持每天在指定时间（默认 18:00）运行分析。
