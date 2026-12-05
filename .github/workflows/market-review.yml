@@ -1,0 +1,127 @@
+name: FuStock 大盘复盘
+on:
+  schedule:
+    - cron: '37 10 * * 0'   # 北京时间周日 18:37，一周展望
+    - cron: '47 0 * * 1'    # 北京时间周一 08:47，展望补跑
+    - cron: '7 1 * * 1-5'   # 北京时间 09:07
+    - cron: '17 1 * * 1-5'  # 北京时间 09:17，补偿延迟或短暂接口失败
+    - cron: '37 7 * * 1-5'  # 北京时间 15:37
+    - cron: '7 10 * * 1-5'  # 北京时间 18:07，补齐迟到的收盘和日历数据
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: 一周展望、盘前预测或盘后复盘
+        type: choice
+        options: [close, forecast, weekly]
+        default: close
+      date:
+        description: 收盘回填日期 YYYY-MM-DD，留空为北京时间当天
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fustock-market-reports
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: 运行回归测试
+        run: python3 -m unittest discover -s scripts/fustock_market -p test_market_review.py
+      - name: 更新大盘行情数据
+        id: reports
+        shell: bash
+        env:
+          PHASE: ${{ inputs.phase }}
+          REVIEW_DATE: ${{ inputs.date }}
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$PHASE" ]]; then
+            case "$SCHEDULE" in
+              '37 10 * * 0'|'47 0 * * 1') PHASE=weekly ;;
+              '7 1 * * 1-5'|'17 1 * * 1-5') PHASE=forecast ;;
+              '37 7 * * 1-5'|'7 10 * * 1-5') PHASE=close ;;
+              *) exit 1 ;;
+            esac
+          fi
+          if [[ "$PHASE" != close && -n "$REVIEW_DATE" ]]; then
+            echo '::error::日期参数仅用于收盘回填。'
+            exit 1
+          fi
+          report_dir="$RUNNER_TEMP/fustock-market"
+          if git ls-remote --exit-code --heads origin refs/heads/market-reports >/dev/null; then
+            git fetch --no-tags --depth=1 origin refs/heads/market-reports
+            git worktree add --detach "$report_dir" FETCH_HEAD
+          else
+            code=$?
+            if [[ "$code" != 2 ]]; then exit "$code"; fi
+            git worktree add --detach "$report_dir"
+            git -C "$report_dir" switch --orphan market-reports
+          fi
+          args=(--phase "$PHASE" --out "$report_dir")
+          if [[ -n "$REVIEW_DATE" ]]; then args+=(--date "$REVIEW_DATE"); fi
+          python3 scripts/fustock_market/market_review.py "${args[@]}"
+          if [[ ! -f "$report_dir/index.json" ]]; then exit 0; fi
+          if [[ -z "$REVIEW_DATE" ]]; then printf 'phase=%s\n' "$PHASE" >> "$GITHUB_OUTPUT"; fi
+          paths=(index.json)
+          for folder in days weeks; do
+            if [[ -d "$report_dir/$folder" ]]; then paths+=("$folder"); fi
+          done
+          git -C "$report_dir" add -- "${paths[@]}"
+          if git -C "$report_dir" diff --cached --quiet; then exit 0; fi
+          git -C "$report_dir" -c user.name='github-actions[bot]' \
+             -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+             commit -m "FuStock market $PHASE $(TZ=Asia/Shanghai date +%F)"
+          beijing_time=$(TZ=Asia/Shanghai date +%H%M)
+          beijing_weekday=$(TZ=Asia/Shanghai date +%u)
+          if [[ "$PHASE" == forecast || ( "$PHASE" == weekly && "$beijing_weekday" == 1 ) ]] && (( 10#$beijing_time >= 930 )); then
+            echo '已达北京时间 09:30，跳过发布盘前预测。'
+            printf 'phase=\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git -C "$report_dir" push origin HEAD:refs/heads/market-reports
+      - name: 检查待投递预测
+        id: mail
+        if: steps.reports.outputs.phase != ''
+        env:
+          PHASE: ${{ steps.reports.outputs.phase }}
+        run: |
+          set -euo pipefail
+          pending=$(python3 scripts/fustock_market/market_mail.py --pending --phase "$PHASE" --out "$RUNNER_TEMP/fustock-market")
+          printf 'pending=%s\n' "$pending" >> "$GITHUB_OUTPUT"
+      - name: 安装现有邮件模块依赖
+        if: steps.mail.outputs.pending == 'true'
+        run: python3 -m pip install -r requirements.txt
+      - name: 发送已发布的预测邮件
+        if: steps.mail.outputs.pending == 'true'
+        shell: bash
+        env:
+          PHASE: ${{ steps.reports.outputs.phase }}
+          PYTHONPATH: .
+          EMAIL_SENDER: ${{ vars.EMAIL_SENDER || secrets.EMAIL_SENDER }}
+          EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
+          EMAIL_RECEIVERS: ${{ vars.EMAIL_RECEIVERS || secrets.EMAIL_RECEIVERS }}
+          EMAIL_SENDER_NAME: ${{ vars.EMAIL_SENDER_NAME || secrets.EMAIL_SENDER_NAME || 'daily_stock_analysis股票分析助手' }}
+        run: |
+          set -euo pipefail
+          report_dir="$RUNNER_TEMP/fustock-market"
+          python3 scripts/fustock_market/market_mail.py --phase "$PHASE" --out "$report_dir"
+          if [[ ! -d "$report_dir/delivered" ]]; then exit 0; fi
+          git -C "$report_dir" add -- delivered
+          if git -C "$report_dir" diff --cached --quiet; then exit 0; fi
+          git -C "$report_dir" -c user.name='github-actions[bot]' \
+             -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+             commit -m "Record FuStock forecast email submission"
+          git -C "$report_dir" push origin HEAD:refs/heads/market-reports

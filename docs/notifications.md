@@ -332,3 +332,9 @@ Secret 适合 token、password、webhook URL 等敏感项；Variable 适合 `WEC
 - GitHub Actions：清空或删除对应 Secret / Variable；未映射的 key 不会进入 workflow 运行进程。
 - Desktop：使用配置备份导入旧 `.env`，或在设置页清空对应渠道配置并保存。
 - 版本回退：P6/P7 新增的 `NTFY_*`、`GOTIFY_*`、路由和降噪 key 在旧版本中会被忽略；若要避免误导，应同时从 `.env` 或 Actions 配置中移除。
+
+## FuStock 大盘预测邮件
+
+`market-review.yml` 在北京时间周日 18:37 生成下周展望，交易日 09:07 生成盘前预测，15:37 补充收盘复盘。周一 08:47、交易日 09:17 和 18:07 对应补跑。插件的「生成预测」按钮可以手动触发同一个工作流。09:30 后跳过盘前预测发布。
+
+预测先发布到 `market-reports` 分支，再使用已有的 `EMAIL_SENDER`、`EMAIL_PASSWORD`、`EMAIL_RECEIVERS` 发送邮件。收件人沿用邮件通知设置。邮件发送失败时保留已发布的预测，后续运行可以补送。同一预测发送成功后只记录投递时间。收件地址与 SMTP 凭据由 GitHub Secrets 管理。
