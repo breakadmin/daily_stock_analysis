@@ -277,6 +277,52 @@ def run_weekly(root, now):
     print(f"{monday} 一周展望: {len(sessions)} 个交易日")
 
 
+def rolling_sessions(now):
+    local = now.astimezone(SHANGHAI)
+    first = local.date() + timedelta(days=local.time() >= time(9, 30))
+    sessions, calendars = [], {}
+    for offset in range(35):
+        day = first + timedelta(days=offset)
+        if day.year not in calendars:
+            calendars[day.year] = holidays(day.year)
+        if is_trading_day(day, calendars[day.year]):
+            sessions.append(day)
+            if len(sessions) == 5:
+                return sessions
+    raise ValueError("未找到完整的未来五个交易日")
+
+
+def run_rolling(root, requested):
+    if requested.tzinfo is None:
+        raise ValueError("手动预测请求时间必须带时区")
+    now = datetime.now(SHANGHAI)
+    if requested > now + timedelta(minutes=1):
+        raise ValueError("手动预测请求时间晚于服务器时间")
+    horizon = rolling_sessions(max(requested, now))[-1] + timedelta(days=7)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        price_task = pool.submit(fetch, DAILY)
+        events_task = pool.submit(collect_events, horizon, fetch, now.date() - timedelta(days=7))
+        overseas_task = pool.submit(fetch, OVERSEAS, "gb18030")
+        bars = read_bars(price_task.result())
+        events, unavailable = events_task.result()
+        try:
+            overseas_payload = overseas_task.result()
+        except OSError:
+            overseas_payload = ""
+    generated = datetime.now(SHANGHAI)
+    sessions = rolling_sessions(max(requested, generated))
+    cutoff = generated.date() - timedelta(days=generated.time() < time(15, 5))
+    completed = [day for day in bars if day <= cutoff and day < sessions[0]]
+    if not completed:
+        raise ValueError("缺少已完成的上证指数收盘数据")
+    previous = max(completed)
+    overseas = read_overseas(overseas_payload, generated)
+    data = make_week(bars, previous, generated, sessions, overseas, events, past_events(root), unavailable)
+    data.update(rolling=True, requestedAt=requested.astimezone(SHANGHAI).isoformat(timespec="seconds"))
+    write_data(root, "weeks", generated.strftime("%Y-%m-%dT%H%M%S%f"), data)
+    print(f"{sessions[0]} 至 {sessions[-1]} 手动行情预测")
+
+
 def describe(opening, close, high, low, previous, minutes):
     gap = pct(opening, previous)
     start = "微高开" if 0 < gap <= .1 else "高开" if gap > .1 else "微低开" if -.1 <= gap < 0 else "低开" if gap < -.1 else "平开"
@@ -328,21 +374,25 @@ def write_data(root, folder, key, entry):
     directory.mkdir(parents=True, exist_ok=True)
     (directory / f"{key}.json").write_text(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
     index = {"schema": 1, "benchmark": BENCHMARK}
-    for name, limit in (("days", 60), ("weeks", 12)):
-        paths = sorted((root / name).glob("????-??-??.json"), reverse=True)[:limit]
+    for name, limit, pattern in (("days", 60, "????-??-??.json"), ("weeks", 12, "????-??-??*.json")):
+        paths = sorted((root / name).glob(pattern), reverse=True)[:limit]
         index[name] = [json.loads(path.read_text()) for path in paths]
     (root / "index.json").write_text(json.dumps(index, ensure_ascii=False, separators=(",", ":")) + "\n")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--phase", choices=("weekly", "forecast", "close"), required=True)
+    parser.add_argument("--phase", choices=("weekly", "rolling", "forecast", "close"), required=True)
     parser.add_argument("--date", type=date.fromisoformat, help="date for a close-only backfill")
+    parser.add_argument("--requested-at", type=datetime.fromisoformat)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     now = datetime.now(SHANGHAI)
     if args.date and args.phase != "close":
         parser.error("--date can only backfill close data")
+    if args.phase == "rolling":
+        run_rolling(args.out, args.requested_at or now)
+        return
     if args.phase == "weekly":
         run_weekly(args.out, now)
         return

@@ -1,3 +1,6 @@
+import json
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from io import BytesIO
 import os
 import sys
@@ -67,6 +70,22 @@ class MarketReviewTest(unittest.TestCase):
         self.assertEqual(("before", 3, 2), (before["window"], before["samples"], before["up"]))
         self.assertEqual(("after", 2, 2), (after["window"], after["samples"], after["up"]))
         self.assertFalse(after["used"])
+
+    def test_indexes_a_manual_outlook_alongside_scheduled_outlooks(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            market.write_data(root, "weeks", "2026-12-07", {"rolling": False})
+            market.write_data(root, "weeks", "2026-12-07T183000", {"rolling": True})
+            index = json.loads((root / "index.json").read_text())
+            self.assertEqual([True, False], [week["rolling"] for week in index["weeks"]])
+
+    def test_manual_outlook_starts_at_next_unopened_session(self):
+        with patch.object(market, "holidays", return_value={date(2026, 12, 9)}):
+            before = datetime(2026, 12, 7, 9, 29, tzinfo=market.SHANGHAI)
+            after = before.replace(minute=30)
+            delayed = market.rolling_sessions(max(before, after))
+            self.assertEqual(date(2026, 12, 7), market.rolling_sessions(before)[0])
+            self.assertEqual([date(2026, 12, d) for d in (8, 10, 11, 14, 15)], delayed)
 
     def test_weekly_preview_crosses_year_and_skips_holidays(self):
         now = datetime(2027, 1, 3, 18, 40, tzinfo=market.SHANGHAI)

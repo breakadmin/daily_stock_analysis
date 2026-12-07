@@ -12,10 +12,15 @@ on:
       phase:
         description: 一周展望、盘前预测或盘后复盘
         type: choice
-        options: [close, forecast, weekly]
+        options: [close, forecast, weekly, rolling]
         default: close
       date:
         description: 收盘回填日期 YYYY-MM-DD，留空为北京时间当天
+        type: string
+        default: ''
+
+      requested_at:
+        description: 手动滚动预测请求时间（带时区）
         type: string
         default: ''
 
@@ -45,6 +50,7 @@ jobs:
         env:
           PHASE: ${{ inputs.phase }}
           REVIEW_DATE: ${{ inputs.date }}
+          REQUESTED_AT: ${{ inputs.requested_at }}
           SCHEDULE: ${{ github.event.schedule }}
         run: |
           set -euo pipefail
@@ -72,9 +78,10 @@ jobs:
           fi
           args=(--phase "$PHASE" --out "$report_dir")
           if [[ -n "$REVIEW_DATE" ]]; then args+=(--date "$REVIEW_DATE"); fi
+          if [[ "$PHASE" == rolling && -n "$REQUESTED_AT" ]]; then args+=(--requested-at "$REQUESTED_AT"); fi
           python3 scripts/fustock_market/market_review.py "${args[@]}"
           if [[ ! -f "$report_dir/index.json" ]]; then exit 0; fi
-          if [[ -z "$REVIEW_DATE" ]]; then printf 'phase=%s\n' "$PHASE" >> "$GITHUB_OUTPUT"; fi
+          if [[ -z "$REVIEW_DATE" && "$PHASE" != rolling ]]; then printf 'phase=%s\n' "$PHASE" >> "$GITHUB_OUTPUT"; fi
           paths=(index.json)
           for folder in days weeks; do
             if [[ -d "$report_dir/$folder" ]]; then paths+=("$folder"); fi
