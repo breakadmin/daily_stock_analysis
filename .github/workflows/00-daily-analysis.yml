@@ -29,7 +29,7 @@ on:
 
 # 定时和批量分析与按需单股分析分别排队
 concurrency:
-  group: ${{ inputs.stock_code != '' && 'on-demand-stock-analysis' || 'stock-analysis' }}
+  group: ${{ inputs.stock_code != '' && format('on-demand-stock-analysis-{0}', inputs.stock_code) || 'stock-analysis' }}
   queue: max
 
 jobs:
