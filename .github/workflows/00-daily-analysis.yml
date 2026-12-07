@@ -30,7 +30,7 @@ on:
 # 定时和批量分析与按需单股分析分别排队
 concurrency:
   group: ${{ inputs.stock_code != '' && 'on-demand-stock-analysis' || 'stock-analysis' }}
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   analyze:
