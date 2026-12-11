@@ -1,0 +1,84 @@
+name: 游资龙虎邮件
+
+on:
+  schedule:
+    - cron: '47 11 * * *' # 北京时间每天 19:47
+  workflow_dispatch:
+    inputs:
+      send_email:
+        description: 发送邮件（同一交易日发送过则跳过）
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: youzi-leaderboard-mail
+  cancel-in-progress: false
+
+jobs:
+  leaderboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: 拉取柚子公社龙虎榜
+        id: report
+        env:
+          REQUIRE_TODAY: ${{ github.event_name == 'schedule' }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$REQUIRE_TODAY" == true ]]; then args+=(--require-today); fi
+          report="$RUNNER_TEMP/youzi-mail.json"
+          source="$RUNNER_TEMP/youzi-source.json"
+          curl --fail --silent --show-error --location --retry 2 --connect-timeout 8 --max-time 30 \
+            --header 'Accept: application/json' --header 'Cache-Control: no-cache' \
+            "https://iyouzi.com.cn/data/review.json?t=$(date +%s)" --output "$source"
+          python scripts/fustock_market/youzi_mail.py prepare "$report" --source "$source" "${args[@]}"
+          if [[ -f "$report" ]]; then
+            day=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["day"])' "$report")
+            echo "day=$day" >> "$GITHUB_OUTPUT"
+          fi
+      - name: 检查交易日发送回执
+        id: receipt
+        if: steps.report.outputs.day != '' && (github.event_name == 'schedule' || inputs.send_email)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT_DAY: ${{ steps.report.outputs.day }}
+        run: |
+          set -euo pipefail
+          name="youzi-mail-sent-$REPORT_DAY"
+          exists=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts" -f "name=$name" --jq 'any(.artifacts[]; .expired == false)')
+          if [[ "$exists" == false ]]; then
+            echo "name=$name" >> "$GITHUB_OUTPUT"
+          else
+            echo "该交易日邮件已发送。"
+          fi
+      - name: 安装邮件依赖
+        if: steps.receipt.outputs.name != ''
+        run: python -m pip install -r requirements.txt
+      - name: 发送龙虎榜邮件
+        if: steps.receipt.outputs.name != ''
+        env:
+          PYTHONPATH: .
+          EMAIL_SENDER: ${{ vars.EMAIL_SENDER || secrets.EMAIL_SENDER }}
+          EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
+          EMAIL_RECEIVERS: ${{ vars.EMAIL_RECEIVERS || secrets.EMAIL_RECEIVERS }}
+          EMAIL_SENDER_NAME: ${{ vars.EMAIL_SENDER_NAME || secrets.EMAIL_SENDER_NAME || 'FuStock' }}
+        run: |
+          set -euo pipefail
+          python scripts/fustock_market/youzi_mail.py send "$RUNNER_TEMP/youzi-mail.json"
+          date -u > "$RUNNER_TEMP/youzi-mail-receipt.txt"
+      - uses: actions/upload-artifact@v6
+        if: steps.receipt.outputs.name != ''
+        with:
+          name: ${{ steps.receipt.outputs.name }}
+          path: ${{ runner.temp }}/youzi-mail-receipt.txt
+          retention-days: 14
+          if-no-files-found: error
