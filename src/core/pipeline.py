@@ -12,6 +12,7 @@ A股自选股智能分析系统 - 核心分析流水线
 """
 
 import logging
+import os
 import inspect
 import threading
 import time
@@ -3400,6 +3401,32 @@ class StockAnalysisPipeline:
         except Exception as e:
             logger.error(f"保存本地报告失败: {e}")
 
+    @staticmethod
+    def _calendar_kwargs(results):
+        if os.getenv("FUSTOCK_FLOW_CALENDAR") != "1":
+            return {}
+        return {"flow_codes": {r.code: getattr(r, "name", "") for r in results}}
+
+    def send_requested_stock_email(self, results):
+        """FuStock manual analysis keeps other notification channels disabled."""
+        if not self.notifier._is_email_configured():
+            logger.warning("未配置邮件，保留下载报告")
+            return
+        groups = defaultdict(list)
+        for result in results:
+            recipients = self.notifier.get_receivers_for_stocks([result.code])
+            groups[tuple(recipients or ())].append(result)
+        for recipients, group in groups.items():
+            try:
+                report = self._generate_aggregate_report(group, ReportType.FULL)
+                if not self.notifier.send_to_email(
+                    strip_hidden_markdown_metadata(report).strip(),
+                    receivers=list(recipients) or None, **self._calendar_kwargs(group),
+                ):
+                    logger.warning("个股邮件发送失败，保留下载报告")
+            except Exception:
+                logger.exception("个股邮件发送异常，保留下载报告")
+
     def _send_notifications(
         self,
         results: List[AnalysisResult],
@@ -3716,11 +3743,12 @@ class StockAnalysisPipeline:
                                     )
                                     if use_image:
                                         return self.notifier._send_email_with_inline_image(
-                                            grp_image_bytes, receivers=receivers
+                                            grp_image_bytes, receivers=receivers,
+                                            **self._calendar_kwargs(group_results),
                                         )
                                     return self.notifier.send_to_email(
                                         strip_hidden_markdown_metadata(grp_report).strip(),
-                                        receivers=receivers,
+                                        receivers=receivers, **self._calendar_kwargs(group_results),
                                     )
 
                                 email_label = (
@@ -3744,9 +3772,11 @@ class StockAnalysisPipeline:
                                     channel, image_bytes
                                 )
                                 if use_image:
-                                    return self.notifier._send_email_with_inline_image(image_bytes)
+                                    return self.notifier._send_email_with_inline_image(
+                                        image_bytes, **self._calendar_kwargs(results)
+                                    )
                                 return self.notifier.send_to_email(
-                                    strip_hidden_markdown_metadata(report).strip()
+                                    strip_hidden_markdown_metadata(report).strip(), **self._calendar_kwargs(results)
                                 )
 
                             channel_success, channel_error = _send_channel_safely(

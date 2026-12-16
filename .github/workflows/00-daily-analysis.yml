@@ -59,6 +59,13 @@ jobs:
           pip install --upgrade pip
           pip install -r requirements.txt
           python -c "import futu; print('✅ futu SDK import OK')"
+
+      - name: 安装资金月历绘图依赖
+        continue-on-error: true
+        run: |
+          pip install 'Pillow>=10'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
       
       - name: 创建必要目录
         run: |
@@ -66,6 +73,7 @@ jobs:
       
       - name: 执行股票分析
         env:
+          FUSTOCK_FLOW_CALENDAR: '1'
           # ==========================================
           # AI 配置
           # ==========================================
@@ -421,7 +429,7 @@ jobs:
               exit 1
             fi
             export REPORT_TYPE=full
-            python main.py --stocks "$REQUESTED_STOCK_CODE" --no-market-review --no-notify --force-run
+            FUSTOCK_ON_DEMAND_EMAIL=1 python main.py --stocks "$REQUESTED_STOCK_CODE" --no-market-review --no-notify --force-run
             exit
           fi
 

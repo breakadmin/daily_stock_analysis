@@ -17,6 +17,7 @@ A股自选股智能分析系统 - 通知层
 from __future__ import annotations
 
 import logging
+import os
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -2550,11 +2551,14 @@ class NotificationService(
                 receivers = self.get_all_email_receivers()
             elif email_stock_codes and self._stock_email_groups:
                 receivers = self.get_receivers_for_stocks(email_stock_codes)
+            kwargs = {}
+            if email_stock_codes and os.getenv("FUSTOCK_FLOW_CALENDAR") == "1":
+                kwargs["flow_codes"] = email_stock_codes
             if use_image:
-                return self._send_email_with_inline_image(image_bytes, receivers=receivers)
+                return self._send_email_with_inline_image(image_bytes, receivers=receivers, **kwargs)
             return self.send_to_email(
                 sanitized_content,
-                receivers=receivers,
+                receivers=receivers, **kwargs,
             )
         if channel == NotificationChannel.PUSHOVER:
             return self.send_to_pushover(content)

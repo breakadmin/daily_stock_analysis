@@ -877,6 +877,9 @@ def run_full_analysis(
                 current_time=analysis_reference_time,
             )
 
+        if results and args.no_notify and not args.dry_run and os.getenv("FUSTOCK_ON_DEMAND_EMAIL") == "1":
+            pipeline.send_requested_stock_email(results)
+
         if should_use_daily_market_context and not market_context_summary:
             (
                 market_context_summary,
@@ -1004,7 +1007,11 @@ def run_full_analysis(
             if parts:
                 combined_content = "\n\n---\n\n".join(parts)
                 if pipeline.notifier.is_available():
-                    if pipeline.notifier.send(combined_content, email_send_to_all=True, route_type="report"):
+                    if pipeline.notifier.send(
+                        combined_content, email_send_to_all=True, route_type="report",
+                        **({"email_stock_codes": [r.code for r in results]}
+                           if os.getenv("FUSTOCK_FLOW_CALENDAR") == "1" else {}),
+                    ):
                         logger.info("已合并推送（个股+大盘复盘）")
                     else:
                         logger.warning("合并推送失败")

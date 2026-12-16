@@ -15,6 +15,8 @@ from email.header import Header
 from email.utils import formataddr
 import smtplib
 
+from src.notification_sender.flow_calendar import attach
+
 from data_provider.base import normalize_stock_code
 from src.config import Config
 from src.formatters import markdown_to_html_document, strip_hidden_markdown_metadata
@@ -138,6 +140,7 @@ class EmailSender:
         receivers: Optional[List[str]] = None,
         *,
         timeout_seconds: Optional[float] = None,
+        flow_codes=None,
     ) -> bool:
         """
         通过 SMTP 发送邮件（自动识别 SMTP 服务器）
@@ -183,6 +186,10 @@ class EmailSender:
             msg.attach(html_part)
             
             # 自动识别 SMTP 配置
+            try:
+                msg = attach(msg, flow_codes)
+            except Exception:
+                logger.exception("资金月历附件生成异常，继续发送原报告")
             domain = sender.split('@')[-1].lower()
             smtp_config = SMTP_CONFIGS.get(domain)
             
@@ -226,7 +233,7 @@ class EmailSender:
             self._close_server(server)
 
     def _send_email_with_inline_image(
-        self, image_bytes: bytes, receivers: Optional[List[str]] = None
+        self, image_bytes: bytes, receivers: Optional[List[str]] = None, *, flow_codes=None
     ) -> bool:
         """Send email with inline image attachment (Issue #289)."""
         if not self._is_email_configured():
@@ -257,6 +264,10 @@ class EmailSender:
             img_part.add_header('Content-ID', '<report-image>')
             msg.attach(img_part)
 
+            try:
+                msg = attach(msg, flow_codes)
+            except Exception:
+                logger.exception("资金月历附件生成异常，继续发送原报告")
             domain = sender.split('@')[-1].lower()
             smtp_config = SMTP_CONFIGS.get(domain)
             if smtp_config:
