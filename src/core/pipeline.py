@@ -3408,7 +3408,17 @@ class StockAnalysisPipeline:
         return {"flow_codes": {r.code: getattr(r, "name", "") for r in results}}
 
     def send_requested_stock_email(self, results):
-        """FuStock manual analysis keeps other notification channels disabled."""
+        """Send requested reports to DingTalk and email independently."""
+        if getattr(self.config, "dingtalk_webhook_url", None):
+            try:
+                report = self._generate_aggregate_report(results, ReportType.FULL)
+                if self.notifier.send_to_dingtalk(strip_hidden_markdown_metadata(report).strip()):
+                    logger.info("个股分析报告已发送至钉钉")
+                else:
+                    logger.warning("个股钉钉发送失败，继续处理邮件")
+            except Exception as exc:
+                logger.warning("个股钉钉发送异常 (%s)，继续处理邮件", type(exc).__name__)
+
         if not self.notifier._is_email_configured():
             logger.warning("未配置邮件，保留下载报告")
             return
