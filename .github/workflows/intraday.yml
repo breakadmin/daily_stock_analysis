@@ -32,6 +32,7 @@ jobs:
         env:
           VERIFY_ONLY: ${{ inputs.mode == 'verify' }}
           BAR_MINUTES: ${{ inputs.period || '5' }}
+          INTRADAY_SELECTION: ${{ vars.INTRADAY_SELECTION }}
           STOCK_LIST_CONFIG: ${{ secrets.INTRADAY_HOLDINGS }}
           DINGTALK_WEBHOOK_URL: ${{ secrets.DINGTALK_WEBHOOK_URL }}
           DINGTALK_SECRET: ${{ secrets.DINGTALK_SECRET }}

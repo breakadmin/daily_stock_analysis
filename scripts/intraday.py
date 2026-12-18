@@ -33,14 +33,15 @@ def signal(payload, code, now):
     deviation = (price / avg - 1) * 100
     recent = [float(row[1]) for row in rows[-4:-1]]
     if deviation >= 2 and price <= max(recent) * 0.997:
-        label = "高抛观察 · 冲高回落"
+        label = "高抛观察"
+        reason = f"高于均价 {deviation:.2f}%，从 {max(recent):.2f} 元回落 {(1-price/max(recent))*100:.2f}%"
     elif deviation <= -2 and price >= min(recent) * 1.003:
-        label = "低吸观察 · 低位反弹"
+        label = "低吸观察"
+        reason = f"低于均价 {-deviation:.2f}%，从 {min(recent):.2f} 元反弹 {(price/min(recent)-1)*100:.2f}%"
     else:
         return None
     name = stock["qt"][code][1]
-    return (f"{label} {name} {code} {stamp[:2]}:{stamp[2:]}\n"
-            f"现价 {price:.2f}  分时均价 {avg:.2f}  偏离 {deviation:+.2f}%")
+    return f"【{label}】{name} {code[2:]} · {stamp[:2]}:{stamp[2:]} · {price:.2f} 元\n{reason}"
 
 
 def bars(session, period, cutoff=900):
@@ -114,7 +115,7 @@ def technical(stock, code, now, period):
     if not events:
         return []
     name = stock["qt"][code][1]
-    title = f"{name} {code} {end // 60:02}:{end % 60:02} · {period}分钟 · {price:.2f}元 · {volume}手"
+    title = f"{name} {code[2:]} · {end // 60:02}:{end % 60:02} · {price:.2f} 元 · {period}分钟"
     return [(f"{code}-{today}-{end}-{period}", title + "\n" + "，".join(events))]
 
 
@@ -139,7 +140,7 @@ def fetch(code, period):
     latest = max(stock["data"], key=lambda row: row["date"])
     legacy = signal({"data": {code: {**stock, "data": latest}}}, code, now)
     if legacy and (now.hour, now.minute) >= (9, 30):
-        alerts.append((code + legacy.split(" · ")[0], legacy))
+        alerts.append((code + legacy.split("】")[0], legacy))
     return alerts
 
 
@@ -168,7 +169,7 @@ def email(body):
     msg = EmailMessage()
     msg["From"] = sender
     msg["To"] = ", ".join(re.split(r"[,，;\s]+", os.environ["EMAIL_RECEIVERS"].strip() or sender))
-    msg["Subject"] = body.splitlines()[0]
+    msg["Subject"] = body.splitlines()[0] + " " + body.splitlines()[1] if "\n" in body else body
     msg.set_content(body)
     ctx = ssl.create_default_context()
     starttls = server in ("smtp.gmail.com", "smtp-mail.outlook.com")
@@ -196,7 +197,7 @@ def check(codes, period, sent):
         pending = [(key, body) for key, body in alerts if now - sent.get((send, key), 0) >= 600]
         for start in range(0, len(pending), 12):
             batch = pending[start:start + 12]
-            title = datetime.now(TZ).strftime("股票盘中提醒 GPT_Flow %m-%d %H:%M")
+            title = "股票盘中提醒 · GPT_Flow"
             try:
                 send(title + "\n" + "\n\n".join(body for _, body in batch))
                 for key, _ in batch:
@@ -208,15 +209,38 @@ def check(codes, period, sent):
     return errors
 
 
-def main():
-    raw = os.getenv("STOCK_LIST_CONFIG") or os.getenv("STOCK_LIST", "")
+def select_codes(raw, selection):
     numbers = re.findall(r"(?<!\d)(?:[03648]\d{5}|92\d{4})(?!\d)", raw)
     codes = list(dict.fromkeys(
         ("sh" if n.startswith("6") else "bj" if n.startswith(("4", "8", "92")) else "sz") + n
         for n in numbers
     ))
+    if not selection:
+        if not codes:
+            raise SystemExit("Missing A-share watchlist")
+        return codes
+    if not re.fullmatch(r"(inherit|only)\|[0-9,]*\|[0-9,]*", selection):
+        raise SystemExit("Invalid selection")
+    mode, added, removed = selection.split("|")
+    result = set(codes if mode == "inherit" else [])
+    for values, add in ((added, True), (removed, False)):
+        for n in values.split(",") if values else []:
+            if not re.fullmatch(r"(?:[03648]\d{5}|92\d{4})", n):
+                raise SystemExit("Invalid A-share symbol")
+            code = ("sh" if n.startswith("6") else "bj" if n.startswith(("4", "8", "92")) else "sz") + n
+            if add:
+                result.add(code)
+            else:
+                result.discard(code)
+    return sorted(result)
+
+
+def main():
+    raw = os.getenv("STOCK_LIST_CONFIG") or os.getenv("STOCK_LIST", "")
+    codes = select_codes(raw, os.getenv("INTRADAY_SELECTION", ""))
     if not codes:
-        raise SystemExit("Missing A-share watchlist")
+        print("No symbols selected")
+        return
     period = int(os.getenv("BAR_MINUTES") or "5")
     if period not in (1, 5, 15):
         raise SystemExit("Invalid bar period")

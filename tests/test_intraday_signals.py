@@ -45,3 +45,18 @@ class TestIntraday(unittest.TestCase):
             self.assertEqual(times[0], 0)
             self.assertEqual(times[-1], 345 * 60)
             self.assertFalse(any(135 * 60 < t < 225 * 60 for t in times))
+
+    def test_selection(self):
+        self.assertEqual(app.select_codes("600000", ""), ["sh600000"])
+        self.assertEqual(app.select_codes("600000", "inherit|000555|600000"), ["sz000555"])
+        self.assertEqual(app.select_codes("600000", "only|920001|"), ["bj920001"])
+        self.assertEqual(app.select_codes("600000", "only||"), [])
+        with self.assertRaises(SystemExit):
+            app.select_codes("600000", "only|bad|")
+
+    def test_short_alert(self):
+        rows = ["0951 12.73 100 131590", "0952 12.75 100 131590",
+                "0953 12.74 100 131590", "0954 12.85 100 131590"]
+        stock = {"qt": {"sz000555": ["", "神州信息"]}, "data": {"date": "20261218", "data": rows}}
+        msg = app.signal({"data": {"sz000555": stock}}, "sz000555", datetime(2026, 12, 18, 9, 54))
+        self.assertEqual(msg, "【低吸观察】神州信息 000555 · 09:54 · 12.85 元\n低于均价 2.35%，从 12.73 元反弹 0.94%")
