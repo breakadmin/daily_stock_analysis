@@ -12,7 +12,6 @@ jobs:
   monitor:
     runs-on: ubuntu-latest
     timeout-minutes: 355
-    environment: STOCK_LIST
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,7 +19,7 @@ jobs:
       - run: python3 -u scripts/intraday.py
         env:
           VERIFY_ONLY: ${{ github.event_name == 'workflow_dispatch' }}
-          STOCK_LIST_CONFIG: ${{ vars.STOCK_LIST || secrets.STOCK_LIST }}
+          STOCK_LIST_CONFIG: ${{ secrets.INTRADAY_HOLDINGS }}
           DINGTALK_WEBHOOK_URL: ${{ secrets.DINGTALK_WEBHOOK_URL }}
           EMAIL_SENDER: ${{ vars.EMAIL_SENDER || secrets.EMAIL_SENDER }}
           EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
