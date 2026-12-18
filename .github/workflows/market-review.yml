@@ -99,6 +99,16 @@ jobs:
             exit 0
           fi
           git -C "$report_dir" push origin HEAD:refs/heads/market-reports
+          if [[ -z "$REVIEW_DATE" && ( "$PHASE" == close || "$PHASE" == rolling ) ]]; then
+            echo "wx_phase=$PHASE" >> "$GITHUB_OUTPUT"
+          fi
+      - name: 微信推送复盘和手动预测
+        if: steps.reports.outputs.wx_phase != ''
+        continue-on-error: true
+        env:
+          WXPUSHER_SPT: ${{ secrets.WXPUSHER_SPT }}
+          PHASE: ${{ steps.reports.outputs.wx_phase }}
+        run: python3 scripts/wx_reports.py "$PHASE" "$RUNNER_TEMP/fustock-market"
       - name: 检查待投递预测
         id: mail
         if: steps.reports.outputs.phase != ''
@@ -117,6 +127,7 @@ jobs:
         env:
           PHASE: ${{ steps.reports.outputs.phase }}
           PYTHONPATH: .
+          WXPUSHER_SPT: ${{ secrets.WXPUSHER_SPT }}
           EMAIL_SENDER: ${{ vars.EMAIL_SENDER || secrets.EMAIL_SENDER }}
           EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
           EMAIL_RECEIVERS: ${{ vars.EMAIL_RECEIVERS || secrets.EMAIL_RECEIVERS }}

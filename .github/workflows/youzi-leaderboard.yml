@@ -67,6 +67,7 @@ jobs:
         if: steps.receipt.outputs.name != ''
         env:
           PYTHONPATH: .
+          WXPUSHER_SPT: ${{ secrets.WXPUSHER_SPT }}
           EMAIL_SENDER: ${{ vars.EMAIL_SENDER || secrets.EMAIL_SENDER }}
           EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
           EMAIL_RECEIVERS: ${{ vars.EMAIL_RECEIVERS || secrets.EMAIL_RECEIVERS }}

@@ -540,6 +540,12 @@ jobs:
             python main.py $FORCE_RUN_ARG
           fi
       
+      - name: 微信推送分析报告
+        continue-on-error: true
+        env:
+          WXPUSHER_SPT: ${{ secrets.WXPUSHER_SPT }}
+        run: python scripts/wx_reports.py analysis
+
       - name: 上传分析报告
         uses: actions/upload-artifact@v6
         if: always() && inputs.stock_code == ''

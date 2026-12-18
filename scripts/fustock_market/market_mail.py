@@ -82,6 +82,9 @@ def smtp_send(subject, body):
     )
     if not EmailSender(config).send_to_email(body, subject=subject, timeout_seconds=15):
         raise OSError("SMTP submission failed")
+    if os.getenv("WXPUSHER_SPT"):
+        from scripts.wx_reports import send
+        send(subject, body)
 
 
 def main():
