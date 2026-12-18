@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- [新增] 盘中信号可选 WxPusher 微信推送和独立测试，沿用邮件与钉钉的股票名单。
+
 - [修复] 缺少成交额的分时记录改用分时成交量加权估算均价，并在提醒中标注。
 
 - [改进] 盘中信号支持指定名单、排除个股和简短的高抛低吸原因。

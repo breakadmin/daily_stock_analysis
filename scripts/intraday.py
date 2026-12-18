@@ -193,6 +193,25 @@ def email(body):
             raise RuntimeError("partial delivery")
 
 
+def wxpusher(body):
+    from urllib.request import Request
+    token = os.getenv("WXPUSHER_SPT", "").strip()
+    if not token.startswith("SPT_") or len(token) <= 4 or any(c.isspace() for c in token):
+        raise ValueError("Configure WXPUSHER_SPT in Actions secrets")
+    lines = body.splitlines()
+    summary = lines[1] if len(lines) > 1 else lines[0]
+    payload = {"spt": token, "content": body, "summary": summary[:100], "contentType": 1}
+    request = Request("https://wxpusher.zjiecode.com/api/send/message/simple-push",
+                      json.dumps(payload).encode(), {"Content-Type": "application/json"})
+    with urlopen(request, timeout=12) as response:
+        result = json.load(response)
+    targets = result.get("data")
+    if (result.get("code") != 1000 or result.get("success") is False
+            or not isinstance(targets, list) or not targets
+            or any(target.get("code") != 1000 for target in targets)):
+        raise RuntimeError("WxPusher rejected delivery")
+
+
 def check(codes, period, sent):
     alerts = []
     errors = 0
@@ -204,7 +223,10 @@ def check(codes, period, sent):
                 print("quote error", type(exc).__name__)
                 errors += 1
     now = time.time()
-    for send in (ding, email):
+    channels = [ding, email]
+    if os.getenv("WXPUSHER_SPT", "").strip():
+        channels.append(wxpusher)
+    for send in channels:
         pending = [(key, body) for key, body in alerts if now - sent.get((send, key), 0) >= 600]
         for start in range(0, len(pending), 12):
             batch = pending[start:start + 12]
@@ -247,6 +269,15 @@ def select_codes(raw, selection):
 
 
 def main():
+    if os.getenv("WXPUSHER_TEST") == "true":
+        if not os.getenv("WXPUSHER_SPT", "").strip():
+            raise SystemExit("Missing Actions secret WXPUSHER_SPT")
+        try:
+            wxpusher("GPT_Flow · 微信通道测试\n【测试】微信推送已接通，非交易信号。")
+        except Exception as exc:
+            raise SystemExit(f"WxPusher test failed: {type(exc).__name__}") from None
+        print("WxPusher accepted the test. Check WeChat ClawBot for delivery.")
+        return
     raw = os.getenv("STOCK_LIST_CONFIG") or os.getenv("STOCK_LIST", "")
     codes = select_codes(raw, os.getenv("INTRADAY_SELECTION", ""))
     if not codes:

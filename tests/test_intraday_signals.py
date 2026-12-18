@@ -66,3 +66,39 @@ class TestIntraday(unittest.TestCase):
         payload = {"data": {"bj920992": {"qt": {"bj920992": ["", "测试"]}, "data": data}}}
         result = app.signal(payload, "bj920992", datetime(2026, 12, 18, 9, 33))
         self.assertIn("高于估算均价", result)
+
+    def test_wechat_payload_and_target(self):
+        import io
+        import json
+        with patch.dict(app.os.environ, {"WXPUSHER_SPT": "SPT_fixture"}), patch.object(app, "urlopen") as post:
+            post.return_value = io.BytesIO(b'{"code":1000,"data":[{"code":1000}]}')
+            app.wxpusher("GPT_Flow\n低吸观察\n原因")
+            req = post.call_args.args[0]
+            self.assertEqual(req.get_method(), "POST")
+            self.assertNotIn("SPT_", req.full_url)
+            self.assertEqual(json.loads(req.data)["summary"], "低吸观察")
+            for answer in [b'{"code":1001}', b'{"code":1000,"data":[{"code":1001}]}', b'{"code":1000,"data":[]}']:
+                post.return_value = io.BytesIO(answer)
+                with self.assertRaises(RuntimeError):
+                    app.wxpusher("test")
+
+    def test_wechat_only(self):
+        with patch.dict(app.os.environ, {"WXPUSHER_TEST": "true", "WXPUSHER_SPT": "SPT_fixture"}), \
+                patch.object(app, "ding") as ding, patch.object(app, "email") as mail, \
+                patch.object(app, "wxpusher") as wx:
+            app.main()
+            wx.assert_called_once()
+            ding.assert_not_called()
+            mail.assert_not_called()
+
+    def test_wechat_retry_does_not_repeat_other_channels(self):
+        with patch.dict(app.os.environ, {"WXPUSHER_SPT": "SPT_fixture"}), \
+                patch.object(app, "fetch", return_value=[("id", "alert")]), \
+                patch.object(app, "ding") as ding, patch.object(app, "email") as mail, \
+                patch.object(app, "wxpusher") as wx:
+            ding.__name__, mail.__name__, wx.__name__ = "ding", "email", "wxpusher"
+            wx.side_effect = [ValueError(), None]
+            sent = {}
+            for _ in range(3):
+                app.check(["x"], 5, sent)
+            self.assertEqual([ding.call_count, mail.call_count, wx.call_count], [1, 1, 2])

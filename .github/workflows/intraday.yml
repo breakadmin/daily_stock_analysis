@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 校验行情或启动当日监控
+        description: 校验行情、启动监控或仅测试微信
         type: choice
-        options: [verify, monitor]
+        options: [verify, monitor, wx-test]
         default: verify
       period:
         description: K 线分钟数
@@ -30,6 +30,8 @@ jobs:
           persist-credentials: false
       - run: python3 -u scripts/intraday.py
         env:
+          WXPUSHER_SPT: ${{ secrets.WXPUSHER_SPT }}
+          WXPUSHER_TEST: ${{ inputs.mode == 'wx-test' }}
           VERIFY_ONLY: ${{ inputs.mode == 'verify' }}
           BAR_MINUTES: ${{ inputs.period || '5' }}
           INTRADAY_SELECTION: ${{ vars.INTRADAY_SELECTION }}

@@ -8,3 +8,9 @@
 
 在插件「盘中信号 → 推送名单」管理仓库 Actions 变量 INTRADAY_SELECTION。未设置时沿用原持仓。inherit 模式从原持仓加入、排除指定股票，only 模式只使用指定股票。排除优先，空的 only 名单不推送。变量格式见 .env.example。名单只包含六位股票代码，具有仓库变量读取权限的用户可见。正在运行的任务保留启动时名单，需停止并重新启动才能立即使用新名单。
 分时数据缺少成交额时，用每分钟成交量与分钟价格加权估算均价，并标注估算。
+
+## 微信推送
+
+在 WxPusher App「我的 → 推送渠道」绑定并启用微信 ClawBot，使用同一账号[获取个人 SPT](https://wxpusher.zjiecode.com/docs/#/?id=spt)。在 GitHub 仓库 Settings → Secrets and variables → Actions 的 Secrets 中新增 WXPUSHER_SPT。不要写入普通变量、代码或工作流输入。
+
+在 GPT_Flow「盘中信号 → 微信推送」中点击「仅测试微信」，或手动运行 intraday.yml 选择 wx-test。该测试不发邮件或钉钉，不读取持仓。成功表示 WxPusher 已受理，需在微信确认收件。监控从下一次启动开始使用该密钥，向 WxPusher 发送触发股票的名称、代码、时间、价格和原因。删除该密钥可停用微信推送，其他渠道不受影响。
