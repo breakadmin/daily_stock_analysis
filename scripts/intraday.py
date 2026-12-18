@@ -52,7 +52,15 @@ def fetch(code):
 def ding(body):
     data = json.dumps({"msgtype": "text", "text": {"content": body}}).encode()
     from urllib.request import Request
-    request = Request(os.environ["DINGTALK_WEBHOOK_URL"], data, {"Content-Type": "application/json"})
+    import base64, hashlib, hmac
+    from urllib.parse import quote_plus
+    url = os.environ["DINGTALK_WEBHOOK_URL"]
+    secret = os.getenv("DINGTALK_SECRET")
+    if secret:
+        stamp = str(int(time.time() * 1000))
+        digest = hmac.new(secret.encode(), (stamp + "\n" + secret).encode(), hashlib.sha256).digest()
+        url += "&timestamp=" + stamp + "&sign=" + quote_plus(base64.b64encode(digest))
+    request = Request(url, data, {"Content-Type": "application/json"})
     with urlopen(request, timeout=12) as response:
         if json.load(response).get("errcode") != 0:
             raise ValueError("robot rejected message")
