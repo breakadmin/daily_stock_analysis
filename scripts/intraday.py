@@ -22,12 +22,21 @@ def signal(payload, code, now):
     rows = [line.split() for line in data["data"]]
     if len(rows) < 4:
         return None
-    stamp, price, volume, amount = rows[-1][:4]
+    stamp, price, volume = rows[-1][:3]
     age = now.hour * 60 + now.minute - int(stamp[:2]) * 60 - int(stamp[2:])
     if not 0 <= age <= 3 or float(volume) <= 0:
         return None
     price = float(price)
-    avg = float(amount) / (100 * float(volume))
+    estimated = len(rows[-1]) < 4
+    if estimated:
+        turnover = previous = 0.0
+        for row in rows:
+            current = float(row[2])
+            turnover += max(0, current - previous) * float(row[1])
+            previous = current
+        avg = turnover / float(volume)
+    else:
+        avg = float(rows[-1][3]) / (100 * float(volume))
     if avg <= 0:
         return None
     deviation = (price / avg - 1) * 100
@@ -40,6 +49,8 @@ def signal(payload, code, now):
         reason = f"低于均价 {-deviation:.2f}%，从 {min(recent):.2f} 元反弹 {(price/min(recent)-1)*100:.2f}%"
     else:
         return None
+    if estimated:
+        reason = reason.replace("均价", "估算均价")
     name = stock["qt"][code][1]
     return f"【{label}】{name} {code[2:]} · {stamp[:2]}:{stamp[2:]} · {price:.2f} 元\n{reason}"
 

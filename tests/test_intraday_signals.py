@@ -60,3 +60,9 @@ class TestIntraday(unittest.TestCase):
         stock = {"qt": {"sz000555": ["", "神州信息"]}, "data": {"date": "20261218", "data": rows}}
         msg = app.signal({"data": {"sz000555": stock}}, "sz000555", datetime(2026, 12, 18, 9, 54))
         self.assertEqual(msg, "【低吸观察】神州信息 000555 · 09:54 · 12.85 元\n低于均价 2.35%，从 12.73 元反弹 0.94%")
+
+    def test_missing_turnover(self):
+        data = {"date": "20261218", "data": ["0930 10 100", "0931 10 110", "0932 10.4 111", "0933 10.3 112"]}
+        payload = {"data": {"bj920992": {"qt": {"bj920992": ["", "测试"]}, "data": data}}}
+        result = app.signal(payload, "bj920992", datetime(2026, 12, 18, 9, 33))
+        self.assertIn("高于估算均价", result)

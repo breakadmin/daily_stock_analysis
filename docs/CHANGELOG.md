@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- [修复] 缺少成交额的分时记录改用分时成交量加权估算均价，并在提醒中标注。
+
 - [改进] 盘中信号支持指定名单、排除个股和简短的高抛低吸原因。
 
 - [新增] GPT_Flow 盘中 MACD、量价背离及放量提醒，支持钉钉与邮件分渠道去重，详见 [使用说明](intraday-alerts.md)。
