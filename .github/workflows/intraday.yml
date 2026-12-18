@@ -1,12 +1,24 @@
 name: 盘中高抛低吸提醒
+run-name: "GPT_Flow ${{ inputs.mode || 'monitor' }} ${{ inputs.period || '5' }}m"
 on:
   schedule:
-    - cron: '50 0 * * 1-5'
+    - cron: '15 1 * * 1-5'
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 校验行情或启动当日监控
+        type: choice
+        options: [verify, monitor]
+        default: verify
+      period:
+        description: K 线分钟数
+        type: choice
+        options: ['1', '5', '15']
+        default: '5'
 permissions:
   contents: read
 concurrency:
-  group: intraday-${{ github.event_name }}
+  group: intraday-${{ inputs.mode || 'monitor' }}
   cancel-in-progress: false
 jobs:
   monitor:
@@ -18,7 +30,8 @@ jobs:
           persist-credentials: false
       - run: python3 -u scripts/intraday.py
         env:
-          VERIFY_ONLY: ${{ github.event_name == 'workflow_dispatch' }}
+          VERIFY_ONLY: ${{ inputs.mode == 'verify' }}
+          BAR_MINUTES: ${{ inputs.period || '5' }}
           STOCK_LIST_CONFIG: ${{ secrets.INTRADAY_HOLDINGS }}
           DINGTALK_WEBHOOK_URL: ${{ secrets.DINGTALK_WEBHOOK_URL }}
           DINGTALK_SECRET: ${{ secrets.DINGTALK_SECRET }}

@@ -43,10 +43,104 @@ def signal(payload, code, now):
             f"现价 {price:.2f}  分时均价 {avg:.2f}  偏离 {deviation:+.2f}%")
 
 
-def fetch(code):
-    url = "https://web.ifzq.gtimg.cn/appstock/app/minute/query?code=" + code
+def bars(session, period, cutoff=900):
+    """Right-closed trading bars. Exclude lunch and after-hours prints."""
+    points = {}
+    for line in session["data"]:
+        stamp, price, volume, *_ = line.split()
+        minute = int(stamp[:2]) * 60 + int(stamp[2:])
+        points[minute] = (float(price), int(volume))
+    for start in (570, 780):
+        for end in range(start + period, min(start + 120, cutoff) + 1, period):
+            if end not in points or end - period not in points:
+                continue
+            close, total = points[end]
+            volume = total - points[end - period][1]
+            if close > 0 and volume >= 0:
+                yield end, close, volume
+
+
+def macd(closes):
+    fast = slow = closes[0]
+    dea = 0.0
+    result = []
+    for close in closes:
+        fast += (close - fast) * 2 / 13
+        slow += (close - slow) * 2 / 27
+        dif = fast - slow
+        dea += (dif - dea) * 2 / 10
+        result.append((dif, dea))
+    return result
+
+
+def classify(series):
+    if len(series) < 35 or series[-1][2] <= 0:
+        return []
+    closes = [row[1] for row in series]
+    (prev, trigger), (dif, dea) = macd(closes)[-2:]
+    events = []
+    if prev <= trigger and dif > dea:
+        events.append("买入观察 · MACD 金叉")
+    elif prev >= trigger and dif < dea:
+        events.append("卖出观察 · MACD 死叉")
+    # Compare with the preceding ten completed bars, not cumulative volume.
+    window = series[-11:-1]
+    price, volume = series[-1][1:]
+    high = max(window, key=lambda row: row[1])
+    low = min(window, key=lambda row: row[1])
+    if price > high[1] and volume <= high[2] * 0.7:
+        events.append("卖出观察 · 价创新高量缩")
+    if price < low[1] and volume <= low[2] * 0.7:
+        events.append("止跌观察 · 价创新低量缩")
+    if price < closes[-2] and volume >= 1.5 * sum(row[2] for row in window) / len(window):
+        events.append("风险观察 · 放量下跌")
+    return events
+
+
+def technical(stock, code, now, period):
+    today = now.strftime("%Y%m%d")
+    minute = now.hour * 60 + now.minute
+    sessions = sorted(stock["data"], key=lambda s: s["date"])
+    if minute < 570 or not sessions or sessions[-1]["date"] != today:
+        return []
+    # Wait for the next timestamp, except at the two session closes.
+    cutoff = minute if minute in (690, 900) else minute - 1
+    active = list(bars(sessions[-1], period, cutoff))
+    if not active or not 0 <= minute - active[-1][0] <= 2:
+        return []
+    series = [bar for day in sessions[:-1] for bar in bars(day, period)] + active
+    end, price, volume = active[-1]
+    events = classify(series)
+    if not events:
+        return []
+    name = stock["qt"][code][1]
+    title = f"{name} {code} {end // 60:02}:{end % 60:02} · {period}分钟 · {price:.2f}元 · {volume}手"
+    return [(f"{code}-{today}-{end}-{period}", title + "\n" + "，".join(events))]
+
+
+_history = {}
+
+
+def fetch(code, period):
+    today = datetime.now(TZ).strftime("%Y%m%d")
+    previous = _history.get((code, today))
+    endpoint = "day" if previous is None else "minute"
+    url = f"https://web.ifzq.gtimg.cn/appstock/app/{endpoint}/query?code={code}"
     with urlopen(url, timeout=10) as response:
-        return signal(json.load(response), code, datetime.now(TZ))
+        stock = json.load(response)["data"][code]
+    now = datetime.now(TZ)
+    if previous is None:
+        _history[code, today] = [s for s in stock["data"] if s["date"] < today]
+    else:
+        stock["data"] = previous + [stock["data"]]
+    alerts = technical(stock, code, now, period)
+    if not stock["data"]:
+        return alerts
+    latest = max(stock["data"], key=lambda row: row["date"])
+    legacy = signal({"data": {code: {**stock, "data": latest}}}, code, now)
+    if legacy and (now.hour, now.minute) >= (9, 30):
+        alerts.append((code + legacy.split(" · ")[0], legacy))
+    return alerts
 
 
 def ding(body):
@@ -87,24 +181,27 @@ def email(body):
             raise RuntimeError("partial delivery")
 
 
-def check(codes):
+def check(codes, period, sent):
     alerts = []
     errors = 0
     with ThreadPoolExecutor(6) as pool:
-        for job in [pool.submit(fetch, code) for code in codes]:
+        for job in [pool.submit(fetch, code, period) for code in codes]:
             try:
-                result = job.result()
-                if result:
-                    alerts.append(result)
+                alerts.extend(job.result())
             except Exception as exc:
                 print("quote error", type(exc).__name__)
                 errors += 1
-    print(datetime.now(TZ).isoformat(), len(codes), "checked", len(alerts), "signals")
-    if alerts:
-        body = datetime.now(TZ).strftime("股票盘中提醒 %m-%d %H:%M") + "\n" + "\n".join(alerts)
-        for send in (ding, email):
+    now = time.time()
+    for send in (ding, email):
+        pending = [(key, body) for key, body in alerts if now - sent.get((send, key), 0) >= 600]
+        for start in range(0, len(pending), 12):
+            batch = pending[start:start + 12]
+            title = datetime.now(TZ).strftime("股票盘中提醒 GPT_Flow %m-%d %H:%M")
             try:
-                send(body)
+                send(title + "\n" + "\n\n".join(body for _, body in batch))
+                for key, _ in batch:
+                    sent[send, key] = now
+                print(send.__name__, "accepted", len(batch))
             except Exception as exc:
                 print(send.__name__, "failed", type(exc).__name__)
                 errors += 1
@@ -112,29 +209,43 @@ def check(codes):
 
 
 def main():
-    codes = list(dict.fromkeys(("sh" if n.startswith("6") else "sz") + n
-                               for n in re.findall(r"(?<!\d)[036]\d{5}(?!\d)", os.getenv("STOCK_LIST_CONFIG") or os.environ["STOCK_LIST"])))
+    raw = os.getenv("STOCK_LIST_CONFIG") or os.getenv("STOCK_LIST", "")
+    numbers = re.findall(r"(?<!\d)(?:[03648]\d{5}|92\d{4})(?!\d)", raw)
+    codes = list(dict.fromkeys(
+        ("sh" if n.startswith("6") else "bj" if n.startswith(("4", "8", "92")) else "sz") + n
+        for n in numbers
+    ))
     if not codes:
-        raise SystemExit("Missing Shanghai/Shenzhen watchlist")
+        raise SystemExit("Missing A-share watchlist")
+    period = int(os.getenv("BAR_MINUTES") or "5")
+    if period not in (1, 5, 15):
+        raise SystemExit("Invalid bar period")
     if os.getenv("VERIFY_ONLY") == "true":
         for code in codes:
-            fetch(code)
+            fetch(code, period)
         print("Quote requests completed:", len(codes))
         return
     today = datetime.now(TZ)
     if today.weekday() >= 5:
         return
-    errors = 0
-    for hour, minute in [(9, 30), (13, 0)]:
-        start = today.replace(hour=hour, minute=minute, second=0, microsecond=0).timestamp()
-        for offset in range(0, 7200, 180):
+    if today.hour < 9 or (today.hour == 9 and today.minute < 15):
+        if os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch":
+            print("Outside monitoring window")
+            return
+    sent = {}
+    failures = 0
+    for hour, minutes in ((9, 135), (13, 120)):
+        start = today.replace(hour=hour, minute=15 if hour == 9 else 0, second=0, microsecond=0).timestamp()
+        for offset in range(0, minutes * 60 + 1, 15):
             delay = start + offset - time.time()
-            if delay < -60:
+            if delay < -14:
                 continue
             time.sleep(max(0, delay))
-            errors += check(codes)
-    if errors:
-        raise SystemExit(f"{errors} request or delivery errors")
+            failures += check(codes, period, sent)
+            if offset % 900 == 0:
+                print(datetime.now(TZ).isoformat(), "monitor active", period, "min")
+    if failures:
+        raise SystemExit(f"{failures} request or delivery errors")
 
 
 if __name__ == "__main__":

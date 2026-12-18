@@ -1,0 +1,47 @@
+import unittest
+from datetime import datetime
+from unittest.mock import patch
+
+from scripts import intraday as app
+
+
+class TestIntraday(unittest.TestCase):
+    def test_crossover_and_divergence(self):
+        series = [(i, 10, 100) for i in range(40)]
+        self.assertIn("金叉", app.classify(series + [(41, 11, 60)])[0])
+        self.assertIn("量缩", app.classify(series + [(41, 11, 60)])[1])
+        self.assertIn("死叉", app.classify(series + [(41, 9, 100)])[0])
+        self.assertIn("放量", app.classify(series + [(41, 9, 160)])[1])
+        self.assertFalse(app.classify(series))
+        self.assertFalse(app.classify(series + [(41, 11, 0)]))
+
+    def test_sessions(self):
+        session = {"data": ["0930 10 5", "0935 11 20", "1130 9 100",
+                            "1300 9 100", "1305 10 110", "1530 10 130"]}
+        self.assertEqual(list(app.bars(session, 5)), [(575, 11, 15), (785, 10, 10)])
+        self.assertFalse(list(app.bars(session, 5, 574)))
+        self.assertFalse(app.technical({"data": [{"date": "20261217"}]}, "x",
+                                       datetime(2026, 12, 18, 10, 10), 5))
+
+    def test_independent_delivery(self):
+        sent = {}
+        with patch.object(app, "fetch", return_value=[("id", "alert")]), \
+                patch.object(app, "ding") as ding, patch.object(app, "email") as mail:
+            ding.__name__, mail.__name__ = "ding", "email"
+            ding.side_effect = [ValueError(), None]
+            for _ in range(3):
+                app.check(["x"], 5, sent)
+            self.assertEqual(mail.call_count, 1)
+            self.assertEqual(ding.call_count, 2)
+
+    def test_window(self):
+        day = datetime(2026, 12, 18, 9, 15, tzinfo=app.TZ)
+        with patch.dict(app.os.environ, {"STOCK_LIST_CONFIG": "600000", "VERIFY_ONLY": "false"}), \
+                patch.object(app, "datetime") as dt, patch.object(app.time, "time", return_value=day.timestamp()), \
+                patch.object(app.time, "sleep") as sleep, patch.object(app, "check", return_value=0):
+            dt.now.return_value = day
+            app.main()
+            times = [call.args[0] for call in sleep.call_args_list]
+            self.assertEqual(times[0], 0)
+            self.assertEqual(times[-1], 345 * 60)
+            self.assertFalse(any(135 * 60 < t < 225 * 60 for t in times))
