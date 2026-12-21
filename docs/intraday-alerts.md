@@ -11,6 +11,8 @@
 
 ## 微信推送
 
+WxPusher 自动通知只发送「高抛观察」「低吸观察」。独立技术信号、个股分析、大盘预测与复盘、东财和柚子公社龙虎榜均不推送到微信。邮件与钉钉保持原有范围。
+
 在 WxPusher App「我的 → 推送渠道」绑定并启用微信 ClawBot，使用同一账号[获取个人 SPT](https://wxpusher.zjiecode.com/docs/#/?id=spt)。在 GitHub 仓库 Settings → Secrets and variables → Actions 的 Secrets 中新增 WXPUSHER_SPT。不要写入普通变量、代码或工作流输入。
 
 在 GPT_Flow「盘中信号 → 微信推送」中点击「仅测试微信」，或手动运行 intraday.yml 选择 wx-test。该测试不发邮件或钉钉，不读取持仓。成功表示 WxPusher 已受理，需在微信确认收件。监控从下一次启动开始使用该密钥，向 WxPusher 发送触发股票的名称、代码、时间、价格和原因。删除该密钥可停用微信推送，其他渠道不受影响。

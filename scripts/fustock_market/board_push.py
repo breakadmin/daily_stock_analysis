@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from youzi_mail import prepare, countertrend_rows
-from scripts.intraday import ding, email, wxpusher
+from scripts.intraday import ding, email
 
 
 def fetch(url):
@@ -96,7 +96,7 @@ def send(source, path, channel):
     name = {"east": "东方财富", "youzi": "柚子公社"}[source]
     body = f"GPT_Flow 龙虎榜\n{report['day']} {name} · 逆势净买入\n{report['body']}"
     try:
-        {"mail": email, "wechat": wxpusher, "ding": ding}[channel](body)
+        {"mail": email, "ding": ding}[channel](body)
     except Exception as exc:
         raise SystemExit(f"{channel} delivery failed ({type(exc).__name__})") from None
 

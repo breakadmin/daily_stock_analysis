@@ -227,7 +227,9 @@ def check(codes, period, sent):
     if os.getenv("WXPUSHER_SPT", "").strip():
         channels.append(wxpusher)
     for send in channels:
-        pending = [(key, body) for key, body in alerts if now - sent.get((send, key), 0) >= 600]
+        pending = [(key, body) for key, body in alerts
+                   if (send is not wxpusher or body.startswith(("【高抛观察】", "【低吸观察】")))
+                   and now - sent.get((send, key), 0) >= 600]
         for start in range(0, len(pending), 12):
             batch = pending[start:start + 12]
             title = "股票盘中提醒 · GPT_Flow"
