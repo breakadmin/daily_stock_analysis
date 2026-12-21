@@ -1,0 +1,57 @@
+name: 本地盘中信号邮件
+run-name: GPT_Flow local mail
+on:
+  workflow_dispatch:
+    inputs:
+      payload:
+        required: true
+        type: string
+      verify:
+        type: boolean
+        default: true
+permissions:
+  contents: read
+jobs:
+  relay:
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate encrypted alert and deliver
+        env:
+          DATA: ${{ inputs.payload }}
+          VERIFY: ${{ inputs.verify }}
+          KEY: ${{ secrets.FLOW_RELAY_KEY_128 }}
+          EMAIL_SENDER: ${{ vars.EMAIL_SENDER || secrets.EMAIL_SENDER }}
+          EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
+          EMAIL_RECEIVERS: ${{ vars.EMAIL_RECEIVERS || secrets.EMAIL_RECEIVERS }}
+        run: |
+          /usr/bin/python3 - <<'PY'
+          import os, base64
+          from cryptography.hazmat.primitives import serialization, hashes
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          from scripts.intraday import email
+          try:
+              data = base64.b64decode(os.environ.pop("DATA"), validate=True)
+              key = serialization.load_pem_private_key(os.environ.pop("KEY").encode(), None)
+              aes = key.decrypt(data[:384], padding.OAEP(padding.MGF1(hashes.SHA256()), hashes.SHA256(), None))
+              text = AESGCM(aes).decrypt(data[384:396], data[396:], None).decode()
+              if not text.startswith("股票本地监控 ") and not text.startswith("股票本地监控 ·"):
+                  raise ValueError()
+              if not all(os.environ.get(k) for k in ("EMAIL_SENDER","EMAIL_PASSWORD","EMAIL_RECEIVERS")):
+                  raise ValueError()
+          except Exception:
+              raise SystemExit("Invalid payload or missing configuration")
+          if os.environ["VERIFY"].lower() == "false":
+              try:
+                  email(text)
+              except Exception:
+                  raise SystemExit("SMTP delivery failed")
+              print("SMTP accepted")
+          else:
+              print("Verified without sending mail")
+          PY
